@@ -1,93 +1,96 @@
 # fileshare-app
 
-Aplikacja do tymczasowego udostępniania plików: wysyłasz plik, dostajesz link ważny 7 dni.
-Pliki idą prosto z przeglądarki do S3 przez presigned URL-e, a backend zajmuje się tylko
-metadanymi w Valkey. Dzięki temu duże pliki nie obciążają klastra, a backend jest lekki
-i bezstanowy.
+English | [Polski](README.pl.md)
 
-Infrastruktura jest w fileshare-infra, a wdrożenie w fileshare-gitops.
+An app for sharing files temporarily: you upload a file and get a link that works for 7 days.
+Files go straight from the browser to S3 through presigned URLs, and the backend only handles
+metadata in Valkey. This way large files don't put load on the cluster, and the backend stays light
+and stateless.
 
-## Zawartość
+The infrastructure is in fileshare-infra, and the deployment in fileshare-gitops.
 
-| Plik | Co robi |
+## Contents
+
+| File | What it does |
 |---|---|
-| `backend/src/index.js` | Całe API: Express 5, klient Valkey (`iovalkey`), presigned URL-e z AWS SDK v3 |
-| `frontend/src/App.jsx` | Wybór strony po adresie: `/d/{kod}` to pobieranie, wszystko inne to wysyłka |
-| `frontend/src/Upload.jsx` | Formularz wysyłki i przycisk kopiowania linku |
-| `frontend/src/Download.jsx` | Strona pobierania: nazwa, rozmiar, data wygaśnięcia i link do S3 |
-| `frontend/src/api.js` | `fetch` z obsługą błędów API |
-| `*/Containerfile` | Obrazy: backend na `node:24-alpine`, frontend budowany przez Vite i serwowany przez `nginx:1.30-alpine` |
-| `.github/workflows/build.yml` | CI: obrazy na DockerHub i podbicie tagów w fileshare-gitops |
+| `backend/src/index.js` | The whole API: Express 5, Valkey client (`iovalkey`), presigned URLs from AWS SDK v3 |
+| `frontend/src/App.jsx` | Picks the page by path: `/d/{code}` is the download page, everything else is upload |
+| `frontend/src/Upload.jsx` | Upload form and copy link button |
+| `frontend/src/Download.jsx` | Download page: name, size, expiry date and the S3 link |
+| `frontend/src/api.js` | `fetch` with API error handling |
+| `*/Containerfile` | Images: backend on `node:24-alpine`, frontend built with Vite and served by `nginx:1.30-alpine` |
+| `.github/workflows/build.yml` | CI: pushes images to DockerHub and bumps the tags in fileshare-gitops |
 
-## Jak to działa
+## How it works
 
-Wysyłka:
+Upload:
 
-1. Frontend wysyła `POST /api/files` z nazwą, typem i rozmiarem pliku.
-2. Backend sprawdza limit rozmiaru, losuje 8-znakowy kod i zapisuje w Valkey wpis `file:{kod}`
-   ze statusem `pending` i TTL 1 godziny. W odpowiedzi daje kod i presigned URL do `PUT`.
-3. Przeglądarka wysyła plik bezpośrednio do S3 pod klucz `files/{kod}`.
-4. Frontend wywołuje `POST /api/files/{kod}/complete`. Backend sprawdza w S3 (`HeadObject`),
-   czy plik dotarł i ma zgłoszony rozmiar, po czym zmienia status na `ready` z TTL 7 dni.
+1. The frontend sends `POST /api/files` with the file's name, type and size.
+2. The backend checks the size limit, generates a random 8-character code and stores a `file:{code}`
+   entry in Valkey with status `pending` and a 1-hour TTL. It responds with the code and a presigned
+   `PUT` URL.
+3. The browser uploads the file directly to S3 under the key `files/{code}`.
+4. The frontend calls `POST /api/files/{code}/complete`. The backend checks in S3 (`HeadObject`)
+   that the file has arrived and has the declared size, then sets the status to `ready` with a 7-day TTL.
 
-Pobieranie:
+Download:
 
-1. Odbiorca otwiera `/d/{kod}`, a frontend pyta `GET /api/files/{kod}`.
-2. Brak wpisu albo status `pending` daje 404. W przeciwnym razie backend zwraca metadane
-   i presigned URL do pobrania, ważny godzinę, z oryginalną nazwą pliku w `Content-Disposition`.
+1. The recipient opens `/d/{code}`, and the frontend requests `GET /api/files/{code}`.
+2. A missing entry or `pending` status returns 404. Otherwise the backend returns the metadata
+   and a presigned download URL, valid for an hour, with the original file name in `Content-Disposition`.
 
-Kiedy TTL w Valkey minie, wpis znika i link przestaje działać. Sam plik usuwa z S3 reguła
-lifecycle po 8 dniach.
+When the TTL in Valkey runs out, the entry disappears and the link stops working. The file itself
+is deleted from S3 by a lifecycle rule after 8 days.
 
 ## API
 
-| Metoda i ścieżka | Odpowiedź |
+| Method and path | Response |
 |---|---|
-| `POST /api/files` | `201 { code, uploadUrl }`, `400` złe dane, `413` za duży plik |
-| `POST /api/files/{kod}/complete` | `200 { code, expiresAt }`, `400` pliku nie ma w S3, `404` |
-| `GET /api/files/{kod}` | `200 { filename, contentType, size, expiresAt, downloadUrl }`, `404` |
-| `GET /healthz` | `200`, gdy proces działa (liveness) |
-| `GET /ready` | `200`, gdy jest połączenie z Valkey, inaczej `503` (readiness) |
+| `POST /api/files` | `201 { code, uploadUrl }`, `400` invalid data, `413` file too large |
+| `POST /api/files/{code}/complete` | `200 { code, expiresAt }`, `400` file not in S3, `404` |
+| `GET /api/files/{code}` | `200 { filename, contentType, size, expiresAt, downloadUrl }`, `404` |
+| `GET /healthz` | `200` when the process is running (liveness) |
+| `GET /ready` | `200` when connected to Valkey, otherwise `503` (readiness) |
 
-Błędy mają postać `{ "error": { "code": "...", "message": "..." } }`, a `message` jest gotowym
-komunikatem dla użytkownika.
+Errors look like `{ "error": { "code": "...", "message": "..." } }`, and `message` is ready to be
+shown to the user.
 
-Konfiguracja backendu przez zmienne środowiskowe: `S3_BUCKET`, `AWS_REGION`, `VALKEY_URL`,
-`VALKEY_PASSWORD`, `MAX_FILE_SIZE` (bajty, domyślnie 100 MB), `PORT` (domyślnie 3000).
+The backend is configured with environment variables: `S3_BUCKET`, `AWS_REGION`, `VALKEY_URL`,
+`VALKEY_PASSWORD`, `MAX_FILE_SIZE` (bytes, 100 MB by default), `PORT` (3000 by default).
 
-## Decyzje projektowe
+## Design decisions
 
-- **Credentials AWS z IRSA.** W kodzie nie ma kluczy. SDK sam bierze tymczasowe poświadczenia
-  roli `fileshare-backend`, które EKS wstrzykuje do poda. Rola ma tylko `GetObject` i `PutObject`.
-- **Rozmiar sprawdzany przy `complete`.** Presigned `PUT` nie pozwala wymusić rozmiaru, więc
-  backend porównuje go z tym, co faktycznie jest w S3.
-- **Bez sum kontrolnych w presigned URL** (`requestChecksumCalculation: 'WHEN_REQUIRED'`).
-  Domyślnie SDK dopisuje do URL-a sumę pustego body i upload z przeglądarki się nie udaje.
-- **Valkey bez kolejki offline.** Gdy Valkey nie działa, zapytania od razu dostają błąd, a `/ready`
-  zwraca 503, więc Kubernetes przestaje kierować ruch do poda.
-- **Bez biblioteki routingu.** Są dwie strony, a nginx (`try_files`) dla każdej ścieżki zwraca
-  `index.html`, więc wystarczy sprawdzić adres.
-- **Kopiowanie linku przez zaznaczenie tekstu.** `navigator.clipboard` wymaga HTTPS, a aplikacja
-  działa po HTTP, więc przycisk zaznacza link i używa `document.execCommand('copy')`.
+- **AWS credentials from IRSA.** There are no keys in the code. The SDK picks up temporary credentials
+  for the `fileshare-backend` role, which EKS injects into the pod. The role only has `GetObject` and `PutObject`.
+- **Size checked on `complete`.** A presigned `PUT` can't enforce the file size, so the backend compares
+  it with what actually landed in S3.
+- **No checksums in presigned URLs** (`requestChecksumCalculation: 'WHEN_REQUIRED'`).
+  By default the SDK adds an empty body checksum to the URL, and uploads from the browser fail.
+- **Valkey without an offline queue.** When Valkey is down, requests fail right away and `/ready`
+  returns 503, so Kubernetes stops sending traffic to the pod.
+- **No routing library.** There are two pages, and nginx (`try_files`) returns `index.html` for every
+  path, so checking the path is enough.
+- **Copying the link by selecting text.** `navigator.clipboard` requires HTTPS, and the app runs
+  over HTTP, so the button selects the link and uses `document.execCommand('copy')`.
 
-## Lokalnie
+## Running locally
 
-Backend potrzebuje Valkey, a do wysyłania plików także bucketu S3 i credentials AWS
-(np. `AWS_PROFILE`):
+The backend needs Valkey, and for uploads also an S3 bucket and AWS credentials
+(e.g. `AWS_PROFILE`):
 
 ```sh
 podman run -d --name valkey -p 6379:6379 valkey/valkey:9.1-alpine
-cd backend && npm install && S3_BUCKET=fileshare-files-<ID konta> npm run dev   # http://localhost:3000
-cd frontend && npm install && npm run dev   # http://localhost:5173, /api przekierowane na backend
+cd backend && npm install && S3_BUCKET=fileshare-files-<account ID> npm run dev   # http://localhost:3000
+cd frontend && npm install && npm run dev   # http://localhost:5173, /api proxied to the backend
 ```
 
 ## CI
 
-Każdy push na `main` buduje oba obrazy, wypycha je na DockerHub z tagiem = SHA commita
-i podbija ten tag w fileshare-gitops, a ArgoCD wdraża nową wersję. Ten sam SHA trafia do frontendu
-(`build-arg VERSION`) i jest widoczny w stopce strony jako link do commita. W ustawieniach repo
-(Settings → Secrets and variables → Actions) potrzebne są:
+Every push to `main` builds both images, pushes them to DockerHub tagged with the commit SHA
+and bumps that tag in fileshare-gitops, and then ArgoCD deploys the new version. The same SHA goes into
+the frontend (`build-arg VERSION`) and shows up in the page footer as a link to the commit. The repo
+settings (Settings → Secrets and variables → Actions) need:
 
-- zmienna `DOCKERHUB_USERNAME`
-- sekret `DOCKERHUB_TOKEN` – access token z DockerHub (Read & Write)
-- sekret `GITOPS_TOKEN` – fine-grained token GitHub z `Contents: Read and write` tylko na fileshare-gitops
+- variable `DOCKERHUB_USERNAME`
+- secret `DOCKERHUB_TOKEN` – DockerHub access token (Read & Write)
+- secret `GITOPS_TOKEN` – fine-grained GitHub token with `Contents: Read and write` on fileshare-gitops only
