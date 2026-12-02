@@ -4,7 +4,7 @@ import Download from './Download.jsx'
 const path = window.location.pathname
 const downloadCode = path.startsWith('/d/') ? path.slice('/d/'.length) : null
 
-// SHA commita wstawiane przez CI przy budowie obrazu, lokalnie 'dev'
+// commit SHA set by CI when building the image, 'dev' locally
 const version = import.meta.env.VITE_VERSION ?? 'dev'
 
 export default function App() {

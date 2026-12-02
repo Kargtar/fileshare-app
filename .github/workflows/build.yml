@@ -34,7 +34,7 @@ jobs:
         with:
           repository: Kargtar/fileshare-gitops
           token: ${{ secrets.GITOPS_TOKEN }}
-      - name: Podbicie tagów w fileshare-gitops
+      - name: Bump tags in fileshare-gitops
         working-directory: k8s
         run: |
           kustomize edit set image \

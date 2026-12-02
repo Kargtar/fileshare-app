@@ -30,7 +30,7 @@ function CopyLink({ link }) {
 
   function copy() {
     inputRef.current.select()
-    // navigator.clipboard działa tylko po HTTPS, a aplikacja jest wystawiona po HTTP
+    // navigator.clipboard only works over HTTPS, and the app is served over HTTP
     document.execCommand('copy')
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)

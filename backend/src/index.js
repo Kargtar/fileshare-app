@@ -6,15 +6,15 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 const { PORT = 3000, S3_BUCKET, VALKEY_URL = 'redis://localhost:6379', VALKEY_PASSWORD } = process.env
 const MAX_FILE_SIZE = Number(process.env.MAX_FILE_SIZE ?? 100 * 1024 * 1024)
-const PENDING_TTL = 60 * 60 // sekundy
+const PENDING_TTL = 60 * 60 // seconds
 const READY_TTL = 7 * 24 * 60 * 60
 const DOWNLOAD_URL_TTL = 60 * 60
 
-// bez kolejki offline zapytania od razu dostają błąd, kiedy Valkey nie działa, zamiast wisieć
+// without the offline queue, requests fail right away when Valkey is down instead of hanging
 const valkey = new Valkey(VALKEY_URL, { password: VALKEY_PASSWORD, enableOfflineQueue: false })
 valkey.on('error', err => console.error('valkey:', err.message))
 
-// domyślnie SDK dopisuje do URL-a sumę kontrolną pustego body i upload z przeglądarki się nie udaje
+// by default the SDK adds an empty body checksum to the URL and uploads from the browser fail
 const s3 = new S3Client({ requestChecksumCalculation: 'WHEN_REQUIRED' })
 
 function sendError(res, status, code, message) {
@@ -43,7 +43,7 @@ async function uploadedSize(s3Key) {
     const object = await s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key: s3Key }))
     return object.ContentLength
   } catch {
-    // brak pliku; bez s3:ListBucket S3 zwraca wtedy 403 zamiast 404
+    // no file; without s3:ListBucket, S3 returns 403 instead of 404 here
     return null
   }
 }
@@ -74,7 +74,7 @@ app.post('/api/files', async (req, res) => {
     return sendError(res, 413, 'FILE_TOO_LARGE', `Plik może mieć najwyżej ${MAX_FILE_SIZE / 1024 / 1024} MB`)
   }
 
-  const code = randomBytes(6).toString('base64url') // 8 znaków
+  const code = randomBytes(6).toString('base64url') // 8 characters
   const file = {
     filename,
     contentType: contentType || 'application/octet-stream',
@@ -123,10 +123,10 @@ app.get('/api/files/:code', async (req, res) => {
   res.json({ filename, contentType, size, expiresAt, downloadUrl })
 })
 
-// błędy rzucone w handlerach async trafiają tutaj same (Express 5)
+// errors thrown in async handlers end up here on their own (Express 5)
 app.use((err, req, res, next) => {
   if (err.status < 500) {
-    // np. niepoprawny JSON z express.json()
+    // e.g. invalid JSON from express.json()
     return sendError(res, err.status, 'INVALID_REQUEST', 'Niepoprawne zapytanie')
   }
   console.error(err)
