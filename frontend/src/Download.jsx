@@ -1,15 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getJson } from './api.js'
-
-function formatSize(bytes) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
-
-function formatDate(isoDate) {
-  return new Date(isoDate).toLocaleString('pl-PL', { dateStyle: 'long', timeStyle: 'short' })
-}
+import { formatDate, formatSize } from './format.js'
 
 export default function Download({ code }) {
   const [file, setFile] = useState(null)
@@ -21,13 +12,20 @@ export default function Download({ code }) {
       .catch(err => setError(err.message))
   }, [code])
 
-  if (error) return <p role="alert">{error}</p>
+  if (error) {
+    return (
+      <section className="card narrow">
+        <h1>Nie ma takiego pliku</h1>
+        <p role="alert">{error}</p>
+      </section>
+    )
+  }
   if (!file) return <p>Wczytywanie…</p>
 
   return (
-    <section>
-      <h2>{file.filename}</h2>
-      <p>
+    <section className="card narrow">
+      <h1 className="filename">{file.filename}</h1>
+      <p className="muted">
         {formatSize(file.size)}, dostępny do {formatDate(file.expiresAt)}
       </p>
       <a className="button" href={file.downloadUrl}>
