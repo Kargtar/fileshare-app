@@ -4,7 +4,7 @@ export default function CopyButton({ text, className }) {
   const [copied, setCopied] = useState(false)
 
   function copy(event) {
-    // navigator.clipboard only works over HTTPS, and the app is served over HTTP
+    // navigator.clipboard only works over HTTPS, this works over plain HTTP too
     const input = document.createElement('input')
     input.value = text
     event.target.after(input)

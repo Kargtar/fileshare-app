@@ -4,7 +4,7 @@ English | [Polski](README.pl.md)
 
 An app for sharing files temporarily: you upload a file and get a link that works for 7 days.
 Files go straight from the browser to S3 through presigned URLs, and the backend only handles
-metadata in Valkey. This way large files don't put load on the cluster, and the backend stays light
+accounts and metadata in Valkey. This way large files don't put load on the cluster, and the backend stays light
 and stateless.
 
 The infrastructure is in fileshare-infra, and the deployment in fileshare-gitops.
@@ -103,8 +103,8 @@ The backend is configured with environment variables: `S3_BUCKET`, `AWS_REGION`,
   it expires (up to an hour).
 - **No routing library.** There are only a few pages, and nginx (`try_files`) returns `index.html` for every
   path, so checking the path is enough.
-- **Copying the link by selecting text.** `navigator.clipboard` requires HTTPS, and the app runs
-  over HTTP, so the button uses a temporary text field and `document.execCommand('copy')`.
+- **Copying the link by selecting text.** `navigator.clipboard` only works over HTTPS. A temporary text
+  field and `document.execCommand('copy')` also work over plain HTTP.
 
 ## Running locally
 

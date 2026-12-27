@@ -4,7 +4,7 @@
 
 Aplikacja do tymczasowego udostępniania plików: wysyłasz plik, dostajesz link ważny 7 dni.
 Pliki idą prosto z przeglądarki do S3 przez presigned URL-e, a backend zajmuje się tylko
-metadanymi w Valkey. Dzięki temu duże pliki nie obciążają klastra, a backend jest lekki
+kontami i metadanymi w Valkey. Dzięki temu duże pliki nie obciążają klastra, a backend jest lekki
 i bezstanowy.
 
 Infrastruktura jest w fileshare-infra, a wdrożenie w fileshare-gitops.
@@ -102,8 +102,8 @@ Konfiguracja backendu przez zmienne środowiskowe: `S3_BUCKET`, `AWS_REGION`, `V
   nie wygaśnie (do godziny).
 - **Bez biblioteki routingu.** Stron jest tylko kilka, a nginx (`try_files`) dla każdej ścieżki zwraca
   `index.html`, więc wystarczy sprawdzić adres.
-- **Kopiowanie linku przez zaznaczenie tekstu.** `navigator.clipboard` wymaga HTTPS, a aplikacja
-  działa po HTTP, więc przycisk używa tymczasowego pola tekstowego i `document.execCommand('copy')`.
+- **Kopiowanie linku przez zaznaczenie tekstu.** `navigator.clipboard` działa tylko po HTTPS.
+  Tymczasowe pole tekstowe i `document.execCommand('copy')` działają też po zwykłym HTTP.
 
 ## Lokalnie
 
