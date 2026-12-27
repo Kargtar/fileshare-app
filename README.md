@@ -13,19 +13,35 @@ The infrastructure is in fileshare-infra, and the deployment in fileshare-gitops
 
 | File | What it does |
 |---|---|
-| `backend/src/index.js` | The whole API: Express 5, Valkey client (`iovalkey`), presigned URLs from AWS SDK v3 |
-| `frontend/src/App.jsx` | Picks the page by path: `/d/{code}` is the download page, everything else is upload |
-| `frontend/src/Upload.jsx` | Upload form and copy link button |
-| `frontend/src/Download.jsx` | Download page: name, size, expiry date and the S3 link |
-| `frontend/src/api.js` | `fetch` with API error handling |
+| `backend/src/index.js` | Express 5 app and the files API, presigned URLs from AWS SDK v3 |
+| `backend/src/auth.js` | Accounts, sessions, roles and the users API |
+| `backend/src/valkey.js`, `errors.js` | Valkey client (`iovalkey`) and the error format |
+| `frontend/src/App.jsx` | Header and picking the page by path |
+| `frontend/src/Upload.jsx`, `Download.jsx` | Upload with drag and drop and progress, download page |
+| `frontend/src/Files.jsx`, `Users.jsx` | File list (with editing for admins) and user roles |
+| `frontend/src/Login.jsx` | Login and registration |
 | `*/Containerfile` | Images: backend on `node:24-alpine`, frontend built with Vite and served by `nginx:1.30-alpine` |
 | `.github/workflows/build.yml` | CI: pushes images to DockerHub and bumps the tags in fileshare-gitops |
+
+## Accounts and roles
+
+| | Anyone with the link | User | Admin |
+|---|---|---|---|
+| Download a file | yes | yes | yes |
+| Upload files | no | yes | yes |
+| File list | no | own files | all files |
+| Edit and delete shares | no | no | yes |
+| User list and roles | no | no | yes |
+
+Anyone can register and gets the `user` role. The `admin` account is created on startup with the password
+from `ADMIN_PASSWORD`, and an admin can give the role to others. An admin can change a file's name and
+expiry date (at most 7 days from the upload) or delete the share.
 
 ## How it works
 
 Upload:
 
-1. The frontend sends `POST /api/files` with the file's name, type and size.
+1. A logged-in user picks a file, and the frontend sends `POST /api/files` with its name, type and size.
 2. The backend checks the size limit, generates a random 8-character code and stores a `file:{code}`
    entry in Valkey with status `pending` and a 1-hour TTL. It responds with the code and a presigned
    `PUT` URL.
@@ -46,17 +62,27 @@ is deleted from S3 by a lifecycle rule after 8 days.
 
 | Method and path | Response |
 |---|---|
+| `POST /api/register`, `POST /api/login` | `201`/`200 { user }` and a session cookie, `400`, `401`, `409` login taken, `429` |
+| `POST /api/logout` | `204` |
+| `GET /api/me` | `200 { user }`, `user` is `null` when not logged in |
+| `GET /api/files` | `200 { files }`: own files, or all of them for an admin |
 | `POST /api/files` | `201 { code, uploadUrl }`, `400` invalid data, `413` file too large |
 | `POST /api/files/{code}/complete` | `200 { code, expiresAt }`, `400` file not in S3, `404` |
 | `GET /api/files/{code}` | `200 { filename, contentType, size, expiresAt, downloadUrl }`, `404` |
+| `PATCH /api/files/{code}` | admin: `200 { code, filename, expiresAt }`, `400`, `404` |
+| `DELETE /api/files/{code}` | admin: `204`, `404` |
+| `GET /api/users` | admin: `200 { users }` |
+| `PATCH /api/users/{login}` | admin: `200` with the new role, `400`, `404` |
 | `GET /healthz` | `200` when the process is running (liveness) |
 | `GET /ready` | `200` when connected to Valkey, otherwise `503` (readiness) |
+
+Without a login the API returns `401`, without the admin role `403`. `GET /api/files/{code}` is public.
 
 Errors look like `{ "error": { "code": "...", "message": "..." } }`, and `message` is ready to be
 shown to the user.
 
 The backend is configured with environment variables: `S3_BUCKET`, `AWS_REGION`, `VALKEY_URL`,
-`VALKEY_PASSWORD`, `MAX_FILE_SIZE` (bytes, 100 MB by default), `PORT` (3000 by default).
+`VALKEY_PASSWORD`, `ADMIN_PASSWORD`, `MAX_FILE_SIZE` (bytes, 100 MB by default), `PORT` (3000 by default).
 
 ## Design decisions
 
@@ -68,10 +94,17 @@ The backend is configured with environment variables: `S3_BUCKET`, `AWS_REGION`,
   By default the SDK adds an empty body checksum to the URL, and uploads from the browser fail.
 - **Valkey without an offline queue.** When Valkey is down, requests fail right away and `/ready`
   returns 503, so Kubernetes stops sending traffic to the pod.
-- **No routing library.** There are two pages, and nginx (`try_files`) returns `index.html` for every
+- **Sessions in Valkey.** The cookie (`HttpOnly`, `SameSite=Strict`) only holds a random token, and the session
+  expires after 24 hours. Any backend pod can handle any request, and a role change works right away.
+- **Passwords hashed with scrypt** from `node:crypto`, with a separate salt for each account. After 10 failed logins
+  from one IP address, that account is blocked for that address for 15 minutes.
+- **Deleting a share removes only the metadata.** The link stops working right away, and S3 deletes the file itself
+  with the lifecycle rule, so the backend doesn't need `DeleteObject`. A download URL issued earlier works until
+  it expires (up to an hour).
+- **No routing library.** There are only a few pages, and nginx (`try_files`) returns `index.html` for every
   path, so checking the path is enough.
 - **Copying the link by selecting text.** `navigator.clipboard` requires HTTPS, and the app runs
-  over HTTP, so the button selects the link and uses `document.execCommand('copy')`.
+  over HTTP, so the button uses a temporary text field and `document.execCommand('copy')`.
 
 ## Running locally
 
@@ -80,7 +113,7 @@ The backend needs Valkey, and for uploads also an S3 bucket and AWS credentials
 
 ```sh
 podman run -d --name valkey -p 6379:6379 valkey/valkey:9.1-alpine
-cd backend && npm install && S3_BUCKET=fileshare-files-<account ID> npm run dev   # http://localhost:3000
+cd backend && npm install && ADMIN_PASSWORD=<password> S3_BUCKET=fileshare-files-<account ID> npm run dev   # http://localhost:3000
 cd frontend && npm install && npm run dev   # http://localhost:5173, /api proxied to the backend
 ```
 
